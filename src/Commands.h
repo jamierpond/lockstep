@@ -72,6 +72,7 @@ int runUpdateCommand(const CommandOptions& options);
 int runVerifyCommand(const CommandOptions& options);
 int runRootCommand(const CommandOptions& options);
 int runCMakeModuleCommand(const CommandOptions& options);
+int runDocsCommand(const CommandOptions& options);
 int runLibraryCacheCommand(const CommandOptions& options);
 int runUseCachedLibraryCommand(const CommandOptions& options);
 int runUseCachedObjectsCommand(const CommandOptions& options);

@@ -35,6 +35,7 @@ constexpr auto commandsHelp = R"(commands:
                  lock hash
   root           print the root hash over every package in the lock
   cmake-module   write the CMake module the bootstrap includes to --output
+  docs           print how coding agents use lockstep, as Markdown
   cache stats    print the library cache's stored libraries, size, hits and
                  misses
   cache clear    delete the library cache's stored libraries and counts
@@ -48,10 +49,12 @@ constexpr auto commandsHelp = R"(commands:
                  libraries to LOCKSTEP_LIBRARY_CACHE_LOCATION
 
 lockstep --version prints this binary's version and the commit it was built
-from, even in a project that pins another lockstep release.)";
+from, and lockstep docs prints this binary's docs, even in a project that pins
+another lockstep release.)";
 
 constexpr auto argumentSeparator = std::string_view {"--"};
 constexpr auto machineWideCommand = std::string_view {"cache"};
+constexpr auto docsCommand = std::string_view {"docs"};
 
 eacp::FilePath getCacheDirectory(const eacp::FilePath& requested)
 {
@@ -98,20 +101,21 @@ std::optional<lockstep::PinnedRelease> findProjectPinnedRelease()
     return lockstep::readPinnedRelease(lockPath->parentDirectory() / lock.bootstrap);
 }
 
-// The cache commands act on the machine's store, not a project, so this binary
-// runs them whichever release the project pins.
-bool isMachineWideCommand(const eacp::Vector<std::string>& arguments)
+// The cache commands act on the machine's store, not a project, and docs
+// describes this binary, so it runs them whichever release the project pins.
+bool isCommandThisBinaryRunsItself(const eacp::Vector<std::string>& arguments)
 {
     auto isOption = [](const std::string& argument)
     { return argument.starts_with('-'); };
     auto command = std::ranges::find_if_not(arguments, isOption);
-    return command != arguments.end() && *command == machineWideCommand;
+    return command != arguments.end()
+           && (*command == machineWideCommand || *command == docsCommand);
 }
 
 std::optional<int> runProjectPinnedVersionInstead()
 {
     if (eacp::getEnv("LOCKSTEP_EXECUTABLE")
-        || isMachineWideCommand(getArgumentsAfterProgram()))
+        || isCommandThisBinaryRunsItself(getArgumentsAfterProgram()))
         return std::nullopt;
 
     auto release = findProjectPinnedRelease();
@@ -135,7 +139,7 @@ std::optional<int> runProjectPinnedVersionInstead()
 using CommandFunction = int (*)(const lockstep::CommandOptions&);
 
 constexpr auto commandFunctions =
-    std::array<std::pair<std::string_view, CommandFunction>, 13> {
+    std::array<std::pair<std::string_view, CommandFunction>, 14> {
         {{"begin", lockstep::runBeginCommand},
          {"add", lockstep::runAddCommand},
          {"provide", lockstep::runProvideCommand},
@@ -143,6 +147,7 @@ constexpr auto commandFunctions =
          {"verify", lockstep::runVerifyCommand},
          {"root", lockstep::runRootCommand},
          {"cmake-module", lockstep::runCMakeModuleCommand},
+         {docsCommand, lockstep::runDocsCommand},
          {"library-cache", lockstep::runLibraryCacheCommand},
          {"use-cached-library", lockstep::runUseCachedLibraryCommand},
          {"use-cached-objects", lockstep::runUseCachedObjectsCommand},

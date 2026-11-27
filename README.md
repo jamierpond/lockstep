@@ -584,6 +584,7 @@ lockstep root              # print the root hash
 lockstep cache stats       # stored libraries, their size on disk, and hits and misses
 lockstep cache clear       # delete the stored libraries and reset the counts
 lockstep --version         # e.g. lockstep 0.9.0+f30059f: this binary's semver and commit
+lockstep docs              # how coding agents use lockstep, as Markdown (docs/AgentDocs.md)
 ```
 
 `cache stats` prints:

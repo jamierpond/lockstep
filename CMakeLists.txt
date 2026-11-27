@@ -88,6 +88,10 @@ res_embed_add(lockstep
         FILES cmake/lockstep-module.cmake cmake/lockstep-library-cache.cmake
         NAMESPACE LockstepModule
         CATEGORY LockstepModule)
+res_embed_add(lockstep
+        FILES docs/AgentDocs.md
+        NAMESPACE AgentDocs
+        CATEGORY AgentDocs)
 target_compile_definitions(lockstep PRIVATE
         LOCKSTEP_VERSION="${PROJECT_VERSION}")
 

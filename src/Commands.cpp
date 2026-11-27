@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 
@@ -848,6 +849,13 @@ int runCMakeModuleCommand(const CommandOptions& options)
     eacp::Files::writeFile(options.output, module.toStringView());
     eacp::Files::writeFile(options.output.sibling("lockstep-library-cache.cmake"),
                            libraryCache.toStringView());
+    return 0;
+}
+
+int runDocsCommand(const CommandOptions&)
+{
+    auto agentDocs = ResEmbed::get("AgentDocs.md", "AgentDocs");
+    std::fwrite(agentDocs.data(), 1, agentDocs.size(), stdout);
     return 0;
 }
 } // namespace lockstep

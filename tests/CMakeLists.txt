@@ -150,3 +150,10 @@ if (NOT is_multi_config)
 endif ()
 
 pond_add_version_test(lockstep lockstep)
+
+add_test(NAME lockstepPrintsItsAgentDocs
+        COMMAND "${CMAKE_COMMAND}"
+                "-DTESTED_EXECUTABLE=$<TARGET_FILE:lockstep>"
+                "-DTOOL_NAME=lockstep"
+                "-DAGENT_DOCS=${PROJECT_SOURCE_DIR}/docs/AgentDocs.md"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/CheckAgentDocs.cmake")
