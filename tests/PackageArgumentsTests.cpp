@@ -1,3 +1,5 @@
+#include "ThrowChecks.h"
+
 #include <PackageArguments.h>
 
 #include <Submodules.h>
@@ -153,34 +155,14 @@ auto tSourceDirOnlyIsLocal = test("Arguments/sourceDirAloneIsLocal") = []
 
 auto tMissingSourceThrows = test("Arguments/noSourceThrows") = []
 {
-    auto threw = false;
-
-    try
-    {
-        parsePackageArguments({"NAME", "a", "GIT_TAG", "v1"});
-    }
-    catch (const std::invalid_argument&)
-    {
-        threw = true;
-    }
-
-    check(threw);
+    check(throwsInvalidArgument(
+        [] { parsePackageArguments({"NAME", "a", "GIT_TAG", "v1"}); }));
 };
 
 auto tMissingTagThrows = test("Arguments/gitWithoutTagOrVersionThrows") = []
 {
-    auto threw = false;
-
-    try
-    {
-        parsePackageArguments({"GITHUB_REPOSITORY", "o/a"});
-    }
-    catch (const std::invalid_argument&)
-    {
-        threw = true;
-    }
-
-    check(threw);
+    check(throwsInvalidArgument(
+        [] { parsePackageArguments({"GITHUB_REPOSITORY", "o/a"}); }));
 };
 
 namespace PackageArgumentsTests

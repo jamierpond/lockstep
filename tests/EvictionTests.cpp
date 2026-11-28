@@ -1,6 +1,7 @@
 #include "LibrarySender.h"
 #include "StoreEvictor.h"
 #include "TestDirectory.h"
+#include "ThrowChecks.h"
 
 #include <ByteSize.h>
 #include <LibraryCacheLocation.h>
@@ -12,8 +13,6 @@
 
 #include <eacp/Core/Process/Process.h>
 #include <eacp/Core/Utils/StdPath.h>
-
-#include <stdexcept>
 
 using namespace nano;
 
@@ -31,19 +30,6 @@ using FileTime = std::filesystem::file_time_type;
 FileTime getHoursAgo(int hours)
 {
     return FileTime::clock::now() - std::chrono::hours {hours};
-}
-
-bool isRefusedAsSize(std::string_view text)
-{
-    try
-    {
-        lockstep::parseByteSize(text);
-        return false;
-    }
-    catch (const std::invalid_argument&)
-    {
-        return true;
-    }
 }
 
 struct SampleStore
@@ -147,7 +133,7 @@ auto tRefusesSizes = test("ByteSize/refusesWhatIsNotASize") = []
                      "five",
                      "1.2.3 MB",
                      "99999999999 TiB"})
-        check(isRefusedAsSize(text));
+        check(throwsInvalidArgument([&] { lockstep::parseByteSize(text); }));
 };
 
 auto tMarksUse = test("LibraryStore/marksAnEntryUsedWithoutRewritingIt") = []

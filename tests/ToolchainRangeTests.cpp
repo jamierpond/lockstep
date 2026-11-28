@@ -1,4 +1,5 @@
 #include "TestDirectory.h"
+#include "ThrowChecks.h"
 
 #include <BuiltWith.h>
 #include <BuiltWithFields.h>
@@ -9,7 +10,6 @@
 
 #include <NanoTest/NanoTest.h>
 
-#include <stdexcept>
 #include <string>
 
 using namespace nano;
@@ -23,19 +23,6 @@ const auto keyOfEveryBuild = std::string(lockstep::libraryKeyLength, 'b');
 bool admits(std::string_view range, std::string_view version)
 {
     return lockstep::parseVersionRange(range).admits(version);
-}
-
-bool isRefusedAsRange(std::string_view text)
-{
-    try
-    {
-        lockstep::parseVersionRange(text);
-        return false;
-    }
-    catch (const std::invalid_argument&)
-    {
-        return true;
-    }
 }
 
 lockstep::BuiltWith createAppleBuild(const std::string& compilerVersion,
@@ -163,7 +150,7 @@ auto tRefusesNonsense = test("VersionRange/refusesWhatIsNotARange") = []
                      ">=.21",
                      "=>21",
                      ">=21,<=22"})
-        check(isRefusedAsRange(text));
+        check(throwsInvalidArgument([&] { lockstep::parseVersionRange(text); }));
 };
 
 auto tNoRangeTakesOwnBuildOnly =

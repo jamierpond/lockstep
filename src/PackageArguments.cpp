@@ -255,50 +255,85 @@ struct KeywordValues
     }
 };
 
+struct ArgumentReader
+{
+    const std::vector<std::string>& arguments;
+    std::size_t index = 0;
+
+    bool hasMoreArguments() const { return index < arguments.size(); }
+    const std::string& getNextArgument() const { return arguments[index]; }
+    const std::string& takeNextArgument() { return arguments[index++]; }
+};
+
+KeywordRule findAcceptedKeywordRule(const std::string& keyword)
+{
+    auto rule = findKeywordRule(keyword);
+
+    if (!rule)
+    {
+        throw std::invalid_argument("lockstep does not know the option '" + keyword
+                                    + "'");
+    }
+
+    if (rule->group == KeywordGroup::refused)
+    {
+        throw std::invalid_argument(keyword + " "
+                                    + std::string {rule->refusalReason});
+    }
+
+    return *rule;
+}
+
+bool readFlagValue(ArgumentReader& reader)
+{
+    if (reader.hasMoreArguments() && isCMakeBoolean(reader.getNextArgument()))
+        return !isCMakeFalse(reader.takeNextArgument());
+
+    return true;
+}
+
+const std::string& readKeywordValue(ArgumentReader& reader,
+                                    const std::string& keyword)
+{
+    if (!reader.hasMoreArguments())
+        throw std::invalid_argument(keyword + " needs a value");
+
+    return reader.takeNextArgument();
+}
+
+std::vector<std::string> readArgumentsUntilNextKeyword(ArgumentReader& reader)
+{
+    auto list = std::vector<std::string> {};
+
+    while (reader.hasMoreArguments() && !isKeyword(reader.getNextArgument()))
+        list.push_back(reader.takeNextArgument());
+
+    return list;
+}
+
 KeywordValues collectKeywordValues(const std::vector<std::string>& arguments)
 {
     auto collected = KeywordValues {};
-    auto index = std::size_t {0};
+    auto reader = ArgumentReader {arguments};
 
-    while (index < arguments.size())
+    while (reader.hasMoreArguments())
     {
-        const auto& keyword = arguments[index++];
-        auto rule = findKeywordRule(keyword);
+        const auto& keyword = reader.takeNextArgument();
+        auto rule = findAcceptedKeywordRule(keyword);
 
-        if (!rule)
+        if (rule.group == KeywordGroup::flag)
         {
-            throw std::invalid_argument("lockstep does not know the option '"
-                                        + keyword + "'");
+            collected.flags.emplace(keyword, readFlagValue(reader));
         }
-
-        if (rule->group == KeywordGroup::refused)
-            throw std::invalid_argument(keyword + " "
-                                        + std::string {rule->refusalReason});
-
-        if (rule->group == KeywordGroup::flag)
+        else if (rule.group == KeywordGroup::value)
         {
-            auto isSet = true;
-
-            if (index < arguments.size() && isCMakeBoolean(arguments[index]))
-                isSet = !isCMakeFalse(arguments[index++]);
-
-            collected.flags.emplace(keyword, isSet);
-        }
-        else if (rule->group == KeywordGroup::value)
-        {
-            if (index >= arguments.size())
-                throw std::invalid_argument(keyword + " needs a value");
-
-            collected.values.emplace(keyword, arguments[index++]);
+            collected.values.emplace(keyword, readKeywordValue(reader, keyword));
         }
         else
         {
-            auto list = std::vector<std::string> {};
+            auto list = readArgumentsUntilNextKeyword(reader);
 
-            while (index < arguments.size() && !isKeyword(arguments[index]))
-                list.push_back(arguments[index++]);
-
-            if (rule->group == KeywordGroup::list)
+            if (rule.group == KeywordGroup::list)
                 collected.lists.emplace(keyword, list);
         }
     }
@@ -306,42 +341,66 @@ KeywordValues collectKeywordValues(const std::vector<std::string>& arguments)
     return collected;
 }
 
-std::vector<std::string> expandShorthand(std::string text)
+struct ShorthandParts
 {
-    auto expanded = std::vector<std::string> {};
-    auto tag = std::string {};
-    auto version = std::string {};
+    std::string source;
+    std::string version;
+    std::string tag;
+};
+
+bool isVersionSeparator(const std::string& text, std::size_t at)
+{
+    return at != std::string::npos && at > 0
+           && text.find('/', at) == std::string::npos && text[at - 1] != ':';
+}
+
+ShorthandParts splitShorthand(std::string text)
+{
+    auto parts = ShorthandParts {};
 
     if (auto hash = text.rfind('#'); hash != std::string::npos)
     {
-        tag = text.substr(hash + 1);
+        parts.tag = text.substr(hash + 1);
         text.resize(hash);
     }
 
-    if (auto at = text.rfind('@'); at != std::string::npos && at > 0
-                                   && text.find('/', at) == std::string::npos
-                                   && text[at - 1] != ':')
+    if (auto at = text.rfind('@'); isVersionSeparator(text, at))
     {
-        version = text.substr(at + 1);
+        parts.version = text.substr(at + 1);
         text.resize(at);
     }
 
-    if (text.starts_with(githubPrefix))
-        expanded = {"GITHUB_REPOSITORY", text.substr(githubPrefix.size())};
-    else if (text.starts_with(gitlabPrefix))
-        expanded = {"GITLAB_REPOSITORY", text.substr(gitlabPrefix.size())};
-    else if (text.starts_with(bitbucketPrefix))
-        expanded = {"BITBUCKET_REPOSITORY", text.substr(bitbucketPrefix.size())};
-    else if (isArchiveUrl(text))
-        expanded = {"URL", text};
-    else
-        expanded = {"GIT_REPOSITORY", text};
+    parts.source = text;
+    return parts;
+}
 
-    if (!version.empty())
-        expanded.insert(expanded.end(), {"VERSION", version});
+std::vector<std::string> expandShorthandSource(const std::string& source)
+{
+    if (source.starts_with(githubPrefix))
+        return {"GITHUB_REPOSITORY", source.substr(githubPrefix.size())};
 
-    if (!tag.empty())
-        expanded.insert(expanded.end(), {"GIT_TAG", tag});
+    if (source.starts_with(gitlabPrefix))
+        return {"GITLAB_REPOSITORY", source.substr(gitlabPrefix.size())};
+
+    if (source.starts_with(bitbucketPrefix))
+        return {"BITBUCKET_REPOSITORY", source.substr(bitbucketPrefix.size())};
+
+    if (isArchiveUrl(source))
+        return {"URL", source};
+
+    return {"GIT_REPOSITORY", source};
+}
+
+std::vector<std::string> expandShorthand(const std::string& text)
+{
+    auto parts = splitShorthand(text);
+    auto expanded = expandShorthandSource(parts.source);
+
+    if (!parts.version.empty())
+        expanded.insert(expanded.end(), {"VERSION", parts.version});
+
+    if (!parts.tag.empty())
+        expanded.insert(expanded.end(), {"GIT_TAG", parts.tag});
 
     return expanded;
 }
@@ -442,6 +501,50 @@ void setSourceFromKeywords(PackageSpec& spec, const KeywordValues& keywords)
 
     spec.checkoutDirectory = keywords.findValue("SOURCE_DIR").value_or("");
 }
+
+void setNameFromKeywords(PackageSpec& spec, const KeywordValues& keywords)
+{
+    spec.name = keywords.findValue("NAME").value_or("");
+
+    if (spec.name.empty() && spec.kind != PackageKind::local)
+        spec.name = getPackageNameFromUrl(spec.url);
+
+    if (spec.name.empty())
+        throw std::invalid_argument("a SOURCE_DIR package needs a NAME");
+}
+
+void setRefFromKeywords(PackageSpec& spec, const KeywordValues& keywords)
+{
+    spec.ref = keywords.findValue("GIT_TAG").value_or("");
+
+    if (spec.kind != PackageKind::git || !spec.ref.empty())
+        return;
+
+    auto version = keywords.findValue("VERSION");
+
+    if (!version)
+        throw std::invalid_argument(spec.name + " needs a GIT_TAG or a VERSION");
+
+    spec.ref = "v" + *version;
+}
+
+void setSubmoduleSelectionFromKeywords(PackageSpec& spec,
+                                       const KeywordValues& keywords)
+{
+    spec.submoduleSelection.isRestricted = keywords.hasList("GIT_SUBMODULES");
+    spec.submoduleSelection.paths = keywords.findList("GIT_SUBMODULES");
+
+    if (auto recurse = keywords.findValue("GIT_SUBMODULES_RECURSE"))
+        spec.submoduleSelection.isRecursive = !isCMakeFalse(*recurse);
+}
+
+void setArchiveHashFromKeywords(PackageSpec& spec, const KeywordValues& keywords)
+{
+    if (auto urlHash = keywords.findValue("URL_HASH"))
+        spec.archiveHash = parseUrlHash(*urlHash);
+    else if (auto md5 = keywords.findValue("URL_MD5"))
+        spec.archiveHash = parseUrlHash("MD5=" + *md5);
+}
 } // namespace
 
 std::vector<std::string_view> listIgnoredKeywords()
@@ -499,26 +602,8 @@ PackageSpec parsePackageArguments(const std::vector<std::string>& arguments)
     auto spec = PackageSpec {};
 
     setSourceFromKeywords(spec, keywords);
-
-    spec.name = keywords.findValue("NAME").value_or("");
-
-    if (spec.name.empty() && spec.kind != PackageKind::local)
-        spec.name = getPackageNameFromUrl(spec.url);
-
-    if (spec.name.empty())
-        throw std::invalid_argument("a SOURCE_DIR package needs a NAME");
-
-    spec.ref = keywords.findValue("GIT_TAG").value_or("");
-
-    if (spec.kind == PackageKind::git && spec.ref.empty())
-    {
-        auto version = keywords.findValue("VERSION");
-
-        if (!version)
-            throw std::invalid_argument(spec.name + " needs a GIT_TAG or a VERSION");
-
-        spec.ref = "v" + *version;
-    }
+    setNameFromKeywords(spec, keywords);
+    setRefFromKeywords(spec, keywords);
 
     for (const auto& option: keywords.findList("OPTIONS"))
         spec.options.push_back(splitOption(option));
@@ -529,16 +614,8 @@ PackageSpec parsePackageArguments(const std::vector<std::string>& arguments)
     spec.isExcludedFromAll =
         keywords.findFlag("EXCLUDE_FROM_ALL").value_or(spec.isExcludedFromAll);
     spec.isSystem = keywords.isFlagSet("SYSTEM");
-    spec.submoduleSelection.isRestricted = keywords.hasList("GIT_SUBMODULES");
-    spec.submoduleSelection.paths = keywords.findList("GIT_SUBMODULES");
-
-    if (auto recurse = keywords.findValue("GIT_SUBMODULES_RECURSE"))
-        spec.submoduleSelection.isRecursive = !isCMakeFalse(*recurse);
-
-    if (auto urlHash = keywords.findValue("URL_HASH"))
-        spec.archiveHash = parseUrlHash(*urlHash);
-    else if (auto md5 = keywords.findValue("URL_MD5"))
-        spec.archiveHash = parseUrlHash("MD5=" + *md5);
+    setSubmoduleSelectionFromKeywords(spec, keywords);
+    setArchiveHashFromKeywords(spec, keywords);
 
     return spec;
 }
