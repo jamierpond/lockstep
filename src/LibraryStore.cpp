@@ -72,17 +72,24 @@ bool isNamedLikeLibraryKey(const eacp::FilePath& entry)
     return isNamedLikeKey(entry.fileName());
 }
 
-eacp::Vector<eacp::FilePath> listKeyNamedDirectories(const eacp::FilePath& directory)
+eacp::Vector<eacp::FilePath> listDirectoriesIn(const eacp::FilePath& directory)
 {
     auto directories = eacp::Vector<eacp::FilePath> {};
 
     for (const auto& entry: eacp::Files::listDirectory(directory, {}))
     {
-        if (entry.kind == eacp::Files::EntryKind::directory
-            && isNamedLikeLibraryKey(entry.path))
+        if (entry.kind == eacp::Files::EntryKind::directory)
             directories.add(entry.path);
     }
 
+    return directories;
+}
+
+eacp::Vector<eacp::FilePath> listKeyNamedDirectories(const eacp::FilePath& directory)
+{
+    auto directories = listDirectoriesIn(directory);
+    directories.eraseIf([](const eacp::FilePath& entry)
+                        { return !isNamedLikeLibraryKey(entry); });
     return directories;
 }
 
@@ -127,11 +134,8 @@ eacp::Vector<eacp::FilePath>
 {
     auto entries = eacp::Vector<eacp::FilePath> {};
 
-    for (const auto& format: eacp::Files::listDirectory(everyFormatRoot, {}))
-    {
-        if (format.kind == eacp::Files::EntryKind::directory)
-            entries.addFrom(listKeyNamedDirectories(format.path));
-    }
+    for (const auto& format: listDirectoriesIn(everyFormatRoot))
+        entries.addFrom(listKeyNamedDirectories(format));
 
     return entries;
 }
