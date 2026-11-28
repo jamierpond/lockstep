@@ -21,8 +21,13 @@ that project pins.
 1. Download `lockstep.cmake` from the
    [latest release](https://github.com/jamierpond/lockstep/releases/latest)'s
    assets (it pins that release and its hashes) into `cmake/` and
-   put `set(CMAKE_PROJECT_TOP_LEVEL_INCLUDES ${CMAKE_CURRENT_LIST_DIR}/cmake/lockstep.cmake)`
-   before `project()`.
+   put `include(${CMAKE_CURRENT_LIST_DIR}/cmake/lockstep.cmake)` before
+   `project()`. At the top level the include hands the file to `project()`,
+   which loads it early enough for lockstep to take `FetchContent` calls too.
+   When another build adds your project, the include is what makes lockstep
+   lock your project's packages there; the older
+   `set(CMAKE_PROJECT_TOP_LEVEL_INCLUDES ...)` line still works at the top
+   level but does nothing in a project someone else adds.
 2. Delete `CPM.cmake`. `include(CPM)` lines can stay: lockstep answers them
    with an empty stub, and your `CPMAddPackage` calls work unchanged.
 3. Configure as usual. With no lock yet, lockstep writes `lockstep.lock`;
@@ -35,7 +40,7 @@ latest release's assets:
 
 ```cmake
 cmake_minimum_required(VERSION 3.25)
-set(CMAKE_PROJECT_TOP_LEVEL_INCLUDES ${CMAKE_CURRENT_LIST_DIR}/cmake/lockstep.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/lockstep.cmake)
 project(Demo NONE)
 
 lockstep_add_package(NAME fmt GITHUB fmtlib/fmt GIT_TAG 11.0.2 DOWNLOAD_ONLY)
@@ -641,6 +646,27 @@ packages land in your lock. `CPMFindPackage` always fetches; it never calls
 dependency provider. In locked mode, a package any of them asks for that is
 not in the lock is an error naming the subproject that asked.
 
+### A lockstep project added by a build that uses CPM
+
+When a build whose top level uses the real CPM adds your lockstep project, as
+a direct dependency or several levels down, lockstep locks only your project:
+every package call in its directory tree, and in the packages it adds, goes to
+lockstep and is pinned by your project's own `lockstep.lock`. Every call
+outside that tree goes to the real CPM, unchanged, before and after your
+project is added, and `CPM_VERSION`, `CPM_DIRECTORY`, `CMAKE_MODULE_PATH` and
+FetchContent stay as CPM left them there. Two lockstep projects in one build
+each use their own lock.
+
+That build never writes your lock. A package missing from it, or asked for at
+another ref than it pins, stops the configure with a message that names your
+project and says to configure it on its own with `-DLOCKSTEP_MODE=update`.
+
+The first copy of a package wins, as in CPM. When your project asks for a
+package the real CPM or another lockstep project already added, it gets that
+copy and lockstep prints a warning that it is not the one your lock pins; when
+a CPM call outside asks for a package your project added, CPM reuses your copy
+and a warning says so.
+
 ## How it works
 
 [docs/Design.md](docs/Design.md) compares lockstep with CPM and covers the
@@ -662,6 +688,16 @@ its sorted entries, and `.git` is excluded. Execute bits are not part of it, so
 the same lock verifies on Windows.
 
 ## Known limits
+
+- In a lockstep project added by a build that does not use lockstep,
+  `FetchContent_MakeAvailable` is not locked: CMake lets only the top level set
+  a dependency provider. The library cache is off for such a project.
+- Include the real CPM before adding a lockstep project. A CPM call outside the
+  lockstep project with no CPM loaded yet stops the configure and says so. A
+  `CPM.cmake` included after the lockstep project replaces lockstep's commands:
+  later calls outside go straight to CPM, which then does not know the lockstep
+  project's packages and adds a second copy of any it asks for again. lockstep
+  takes the commands back for the next lockstep project it is added with.
 
 - A dependency that fetches CPM through `get_cpm.cmake` still downloads
   `CPM.cmake` itself with `file(DOWNLOAD)` before including it. The include

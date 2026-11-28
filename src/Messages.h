@@ -23,6 +23,9 @@ struct LockMismatch
     std::string requestedDescription;
     std::string lockedDescription;
     std::string buildDirectory;
+    // Set when the lock belongs to a lockstep project added as a dependency,
+    // whose lock this build never writes.
+    std::string dependencyDirectory;
 };
 
 struct UnlockedRequest
@@ -32,6 +35,7 @@ struct UnlockedRequest
     std::string lockFile;
     bool lockFileExists = false;
     std::string buildDirectory;
+    std::string dependencyDirectory;
 };
 
 struct UnknownUpdateName

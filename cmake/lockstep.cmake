@@ -1,7 +1,23 @@
-# lockstep bootstrap: commit this file and load it before project() with
-#   set(CMAKE_PROJECT_TOP_LEVEL_INCLUDES ${CMAKE_CURRENT_LIST_DIR}/cmake/lockstep.cmake)
+# lockstep bootstrap: commit this file and include it before project() with
+#   include(${CMAKE_CURRENT_LIST_DIR}/cmake/lockstep.cmake)
+# At the top level it has project() load it again, which lets lockstep take
+# FetchContent calls too. In a project another build adds, it locks the package
+# calls of this project's tree only, and leaves every other call to the real CPM.
 # It downloads the pinned lockstep binary and includes the CMake module it writes.
 cmake_minimum_required(VERSION 3.25)
+
+# Already locked by the top level's lockstep, or by an enclosing lockstep project.
+get_property(_lockstep_top_level_loaded GLOBAL PROPERTY LOCKSTEP_TOP_LEVEL_LOADED SET)
+if (_lockstep_top_level_loaded OR DEFINED _LOCKSTEP_DEPENDENCY_SOURCE_DIR)
+    return()
+endif ()
+if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND NOT DEFINED PROJECT_NAME)
+    list(APPEND CMAKE_PROJECT_TOP_LEVEL_INCLUDES "${CMAKE_CURRENT_LIST_FILE}")
+    return()
+endif ()
+if (NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(_LOCKSTEP_DEPENDENCY_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+endif ()
 
 set(LOCKSTEP_VERSION 0.9.0)
 set(LOCKSTEP_RELEASE_URL https://github.com/jamierpond/lockstep/releases/download)

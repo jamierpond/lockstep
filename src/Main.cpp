@@ -271,6 +271,14 @@ void addBehaviourOptions(eacp::Args::Parser& parser,
     parser.flag("--announce",
                 options.shouldAnnounce,
                 "root prints '-- lockstep: root <hash>'");
+    parser.flag("--dependency",
+                options.isLockstepDependency,
+                "the project is a lockstep project added as a dependency of a build "
+                "that does not use lockstep: its lock is read, never written");
+    parser.option("--added-elsewhere",
+                  options.packagesAddedElsewhere,
+                  "a package the build already added outside this lockstep project, "
+                  "which add reuses");
 }
 
 bool isVersionRequest(const eacp::Vector<std::string>& arguments)

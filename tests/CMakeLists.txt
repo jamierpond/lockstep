@@ -26,6 +26,22 @@ add_consumer_project_test(cpm-stub 1)
 add_consumer_project_test(patch-beside-file 1)
 add_consumer_project_test(cpm-compat 2)
 
+set(cpm_parent_work_directory ${CMAKE_CURRENT_BINARY_DIR}/consumer-cpm-parent)
+add_executable(RecordLockstepCall RecordLockstepCall.cpp)
+target_link_libraries(RecordLockstepCall PRIVATE eacp-core)
+target_compile_definitions(RecordLockstepCall PRIVATE
+        LOCKSTEP_CALL_RECORD_FILE="${cpm_parent_work_directory}/lockstep-calls.txt"
+        REAL_LOCKSTEP_EXECUTABLE="$<TARGET_FILE:lockstep>")
+
+add_test(NAME Consumer/cpm-parent
+        COMMAND ${CMAKE_COMMAND}
+        -DPROJECT_DIR=${CMAKE_CURRENT_SOURCE_DIR}/projects/cpm-parent
+        -DWORK_DIR=${cpm_parent_work_directory}
+        -DLOCKSTEP_EXECUTABLE=$<TARGET_FILE:lockstep>
+        -DLOCKSTEP_SHIM=${PROJECT_SOURCE_DIR}/cmake/lockstep.cmake
+        -DLOCKSTEP_CALL_RECORDER=$<TARGET_FILE:RecordLockstepCall>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/RunCpmParentProject.cmake)
+
 add_test(NAME Consumer/submodules
         COMMAND ${CMAKE_COMMAND}
         -DPROJECT_DIR=${CMAKE_CURRENT_SOURCE_DIR}/projects/submodules

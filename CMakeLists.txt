@@ -85,7 +85,7 @@ target_link_libraries(lockstep PRIVATE lockstep-lib LockstepVersion)
 # Apple's ld warns about the duplicate.
 set_property(TARGET lockstep PROPERTY LINK_LIBRARIES_STRATEGY REORDER_FREELY)
 res_embed_add(lockstep
-        FILES cmake/lockstep-module.cmake cmake/lockstep-library-cache.cmake
+        FILES cmake/lockstep-module.cmake cmake/lockstep-library-cache.cmake cmake/lockstep-dependency.cmake
         NAMESPACE LockstepModule
         CATEGORY LockstepModule)
 res_embed_add(lockstep

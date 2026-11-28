@@ -63,6 +63,12 @@ struct CommandOptions
     eacp::Vector<std::string> overrides;
     bool isFullVerify = false;
     bool shouldAnnounce = false;
+    // The project is a lockstep project added as a dependency of a build whose
+    // top level does not use lockstep: its lock is read, never written.
+    bool isLockstepDependency = false;
+    // Packages the build already added outside this lockstep project, which
+    // add reuses instead of adding a second copy.
+    eacp::Vector<std::string> packagesAddedElsewhere;
 };
 
 int runBeginCommand(const CommandOptions& options);

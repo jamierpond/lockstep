@@ -25,6 +25,19 @@ std::string formatUpdateConfigureCommand(const std::string& buildDirectory)
                                  buildDirectory);
 }
 
+// A lockstep project added as a dependency is locked on its own, never by the
+// build that adds it, so its lock cannot change under someone else's project.
+std::string formatDependencyLockFix(const std::string& dependencyDirectory)
+{
+    return eacp::Strings::format(
+        "{} is a lockstep project added as a dependency, so this build does not "
+        "write its lock. Configure it on its own to lock what it asks for, then "
+        "commit its lockstep.lock: cmake -S {} -B <build directory> "
+        "-DLOCKSTEP_MODE=update",
+        dependencyDirectory,
+        dependencyDirectory);
+}
+
 bool isNameCharacter(char character)
 {
     auto isAlphanumeric = std::isalnum(static_cast<unsigned char>(character)) != 0;
@@ -82,20 +95,55 @@ std::string formatRequestLocation(const RequestLocation& location)
 
 std::string describeLockMismatch(const LockMismatch& mismatch)
 {
+    auto problem = eacp::Strings::format("{} asks for {} {}, but {} pins it {}.",
+                                         formatRequestLocation(mismatch.requestedAt),
+                                         mismatch.name,
+                                         mismatch.requestedDescription,
+                                         mismatch.lockFile,
+                                         mismatch.lockedDescription);
+
+    if (!mismatch.dependencyDirectory.empty())
+        return formatUserError(problem,
+                               formatDependencyLockFix(mismatch.dependencyDirectory));
+
     return formatUserError(
-        eacp::Strings::format("{} asks for {} {}, but {} pins it {}.",
-                              formatRequestLocation(mismatch.requestedAt),
-                              mismatch.name,
-                              mismatch.requestedDescription,
-                              mismatch.lockFile,
-                              mismatch.lockedDescription),
+        problem,
         eacp::Strings::format(
             "To lock what the CMake asks for, run: {}",
             formatUpdateConfigureCommand(mismatch.buildDirectory)));
 }
 
+namespace
+{
+std::string describeUnlockedDependencyRequest(const UnlockedRequest& request)
+{
+    auto location = formatRequestLocation(request.requestedAt);
+    auto fix = formatDependencyLockFix(request.dependencyDirectory);
+
+    if (!request.lockFileExists)
+    {
+        return formatUserError(eacp::Strings::format("{} asks for {}, and there is "
+                                                     "no {}.",
+                                                     location,
+                                                     request.name,
+                                                     request.lockFile),
+                               fix);
+    }
+
+    return formatUserError(eacp::Strings::format("{} asks for {}, which {} does "
+                                                 "not have.",
+                                                 location,
+                                                 request.name,
+                                                 request.lockFile),
+                           fix);
+}
+} // namespace
+
 std::string describeUnlockedRequest(const UnlockedRequest& request)
 {
+    if (!request.dependencyDirectory.empty())
+        return describeUnlockedDependencyRequest(request);
+
     auto location = formatRequestLocation(request.requestedAt);
     auto fix = formatUpdateConfigureCommand(request.buildDirectory);
 

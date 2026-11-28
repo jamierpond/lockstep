@@ -44,6 +44,41 @@ auto tNoLockFile = test("Messages/missingLockFileSaysHowToWriteIt") = []
              "  To write it, configure once without -DLOCKSTEP_MODE=offline.");
 };
 
+auto tDependencyLockMismatch = test("Messages/dependencyLockMismatchSaysToLockItOnItsOwn") = []
+{
+    auto text = describeLockMismatch({{"/parent/library/CMakeLists.txt", requestLine},
+                                      "fmt",
+                                      "/parent/library/lockstep.lock",
+                                      "at '11.1.0'",
+                                      "at '11.0.2'",
+                                      "/parent/build/_lockstep/dependencies/library",
+                                      "/parent/library"});
+    check(text
+          == "/parent/library/CMakeLists.txt:5 asks for fmt at '11.1.0', but "
+             "/parent/library/lockstep.lock pins it at '11.0.2'.\n"
+             "  /parent/library is a lockstep project added as a dependency, so this "
+             "build does not write its lock. Configure it on its own to lock what it "
+             "asks for, then commit its lockstep.lock: cmake -S /parent/library -B "
+             "<build directory> -DLOCKSTEP_MODE=update");
+};
+
+auto tDependencyWithoutLock = test("Messages/dependencyWithoutLockSaysToLockItOnItsOwn") = []
+{
+    auto text = describeUnlockedRequest({{"/parent/library/CMakeLists.txt", requestLine},
+                                         "fmt",
+                                         "/parent/library/lockstep.lock",
+                                         false,
+                                         "/parent/build/_lockstep/dependencies/library",
+                                         "/parent/library"});
+    check(text
+          == "/parent/library/CMakeLists.txt:5 asks for fmt, and there is no "
+             "/parent/library/lockstep.lock.\n"
+             "  /parent/library is a lockstep project added as a dependency, so this "
+             "build does not write its lock. Configure it on its own to lock what it "
+             "asks for, then commit its lockstep.lock: cmake -S /parent/library -B "
+             "<build directory> -DLOCKSTEP_MODE=update");
+};
+
 auto tUnknownUpdateName = test("Messages/unknownUpdateNameListsTheLock") = []
 {
     auto text = describeUnknownUpdateName({"fnt", "lockstep.lock", {"fmt", "Miro"}});

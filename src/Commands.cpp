@@ -87,8 +87,13 @@ eacp::FilePath makeAbsolute(const eacp::FilePath& base, const std::string& path)
         (eacp::toStdPath(base) / eacp::toStdPath(asPath)).lexically_normal()};
 }
 
+// A lockstep dependency's messages show up in another project's configure, where
+// a path relative to the dependency would be read against the wrong directory.
 std::string getPathForUser(const CommandOptions& options, const eacp::FilePath& path)
 {
+    if (options.isLockstepDependency)
+        return path.str();
+
     auto projectDirectory = eacp::toStdPath(options.sourceDirectory);
 
     if (projectDirectory.empty())
@@ -101,6 +106,14 @@ std::string getPathForUser(const CommandOptions& options, const eacp::FilePath& 
         return path.str();
 
     return eacp::FilePath {relative}.str();
+}
+
+std::string getDependencyDirectory(const CommandOptions& options)
+{
+    if (!options.isLockstepDependency)
+        return {};
+
+    return options.sourceDirectory.str();
 }
 
 eacp::FilePath getRequestingFile(const CommandOptions& options)
@@ -271,39 +284,57 @@ std::string describeRequest(const std::string& url,
     return eacp::Strings::format("at '{}'", ref);
 }
 
+bool isSameSourceAsLock(const PackageSpec& spec, const LockedPackage& locked)
+{
+    return locked.url == spec.url && locked.requestedRef == spec.ref
+           && locked.kind == spec.kind;
+}
+
+LockMismatch createLockMismatch(const CommandOptions& options,
+                                const PackageSpec& spec,
+                                const LockedPackage& locked)
+{
+    return {getRequestLocation(options, spec.name),
+            spec.name,
+            getPathForUser(options, options.lock),
+            describeRequest(spec.url, spec.ref, locked.url),
+            describeRequest(locked.url, locked.requestedRef, spec.url),
+            getPathForUser(options, options.buildDirectory),
+            getDependencyDirectory(options)};
+}
+
+std::optional<LockMismatch> findLockMismatch(const CommandOptions& options,
+                                             const PackageSpec& spec,
+                                             const LockedPackage& locked)
+{
+    if (!isSameSourceAsLock(spec, locked))
+        return createLockMismatch(options, spec, locked);
+
+    if (locked.patches != getPatchesForLock(options, spec))
+    {
+        auto mismatch = createLockMismatch(options, spec, locked);
+        mismatch.requestedDescription = "with other patches";
+        mismatch.lockedDescription = "with the patches it records";
+        return mismatch;
+    }
+
+    if (!isSameSelection(locked.submoduleSelection, spec.submoduleSelection))
+    {
+        auto mismatch = createLockMismatch(options, spec, locked);
+        mismatch.requestedDescription = "with other submodules";
+        mismatch.lockedDescription = "with the submodules it records";
+        return mismatch;
+    }
+
+    return std::nullopt;
+}
+
 void checkRequestMatchesLock(const CommandOptions& options,
                              const PackageSpec& spec,
                              const LockedPackage& locked)
 {
-    auto isSameSource = locked.url == spec.url && locked.requestedRef == spec.ref
-                        && locked.kind == spec.kind;
-    auto isSamePatches = locked.patches == getPatchesForLock(options, spec);
-    auto isSameSubmodules =
-        isSameSelection(locked.submoduleSelection, spec.submoduleSelection);
-
-    if (isSameSource && isSamePatches && isSameSubmodules)
-        return;
-
-    auto mismatch =
-        LockMismatch {getRequestLocation(options, spec.name),
-                      spec.name,
-                      getPathForUser(options, options.lock),
-                      describeRequest(spec.url, spec.ref, locked.url),
-                      describeRequest(locked.url, locked.requestedRef, spec.url),
-                      getPathForUser(options, options.buildDirectory)};
-
-    if (isSameSource && !isSamePatches)
-    {
-        mismatch.requestedDescription = "with other patches";
-        mismatch.lockedDescription = "with the patches it records";
-    }
-    else if (isSameSource)
-    {
-        mismatch.requestedDescription = "with other submodules";
-        mismatch.lockedDescription = "with the submodules it records";
-    }
-
-    throw std::runtime_error(describeLockMismatch(mismatch));
+    if (auto mismatch = findLockMismatch(options, spec, locked))
+        throw std::runtime_error(describeLockMismatch(*mismatch));
 }
 
 eacp::FilePath resolveLockedSource(const CommandOptions& options,
@@ -333,7 +364,8 @@ eacp::FilePath resolveLockedSource(const CommandOptions& options,
              spec.name,
              getPathForUser(options, options.lock),
              eacp::Files::isFile(options.lock),
-             getPathForUser(options, options.buildDirectory)}));
+             getPathForUser(options, options.buildDirectory),
+             getDependencyDirectory(options)}));
     }
 
     checkRequestMatchesLock(options, spec, *locked);
@@ -363,6 +395,14 @@ std::string getCheckoutStamp(const eacp::FilePath& checkout, const std::string& 
     return hash + " " + computeTreeStamp(checkout);
 }
 
+bool isCheckoutCurrent(const eacp::FilePath& stampPath,
+                       const eacp::FilePath& checkout,
+                       const std::string& hash)
+{
+    return eacp::Files::isFile(stampPath) && eacp::Files::isDirectory(checkout)
+           && eacp::Files::readFile(stampPath) == getCheckoutStamp(checkout, hash);
+}
+
 // SOURCE_DIR beside a repository or URL: the locked tree is copied there, and
 // copied again whenever the stamp kept in the build directory stops matching.
 eacp::FilePath placeCheckout(const CommandOptions& options,
@@ -375,8 +415,7 @@ eacp::FilePath placeCheckout(const CommandOptions& options,
         options.buildDirectory / "_lockstep" / "checkouts" / (spec.name + ".stamp");
     auto hash = cached.fileName();
 
-    if (eacp::Files::isFile(stampPath) && eacp::Files::isDirectory(checkout)
-        && eacp::Files::readFile(stampPath) == getCheckoutStamp(checkout, hash))
+    if (isCheckoutCurrent(stampPath, checkout, hash))
         return checkout;
 
     printStatus("checking out " + spec.name + " into " + checkout.str());
@@ -534,6 +573,37 @@ std::string createPropagatingBlock(const std::string& name, const std::string& b
     return snippet;
 }
 
+// The module's _lockstep_use_package_added_elsewhere sets the package's
+// variables from the copy CPM or another lockstep dependency added.
+std::string reusePackageAddedElsewhere(const CommandOptions& options,
+                                       const PackageSpec& spec)
+{
+    printStatus("WARNING: " + options.requestedBy.str() + " asks for " + spec.name
+                + ", which this build already added outside "
+                + options.sourceDirectory.str() + "; that copy is used, not the one "
+                + options.lock.str() + " pins");
+
+    return createPropagatingBlock(
+        spec.name, "_lockstep_use_package_added_elsewhere(" + spec.name + ")\n");
+}
+
+// What a CPM call outside the lockstep dependency needs to reuse this package
+// instead of adding a second copy.
+std::string createDependencyPackageRecord(const CommandOptions& options,
+                                          const SessionPackage& package)
+{
+    auto property = "LOCKSTEP_DEPENDENCY_PACKAGE_" + package.name;
+    return "set_property(GLOBAL APPEND PROPERTY LOCKSTEP_DEPENDENCY_PACKAGES "
+           + package.name + ")\n" + "set_property(GLOBAL PROPERTY " + property
+           + "_REF " + quoteForCMake(package.requestedRef) + ")\n"
+           + "set_property(GLOBAL PROPERTY " + property + "_SOURCE_DIR "
+           + quoteForCMake(package.sourceDirectory) + ")\n"
+           + "set_property(GLOBAL PROPERTY " + property + "_BINARY_DIR "
+           + quoteForCMake(package.binaryDirectory) + ")\n"
+           + "set_property(GLOBAL PROPERTY " + property + "_PROJECT "
+           + quoteForCMake(options.sourceDirectory.str()) + ")\n";
+}
+
 std::string addPackage(const CommandOptions& options, const PackageSpec& spec)
 {
     auto session = readSession(options.buildDirectory);
@@ -552,6 +622,9 @@ std::string addPackage(const CommandOptions& options, const PackageSpec& spec)
                                       createPackageVariables(*added, false));
     }
 
+    if (options.packagesAddedElsewhere.contains(spec.name))
+        return reusePackageAddedElsewhere(options, spec);
+
     auto package =
         SessionPackage {spec.name,
                         spec.ref,
@@ -560,8 +633,13 @@ std::string addPackage(const CommandOptions& options, const PackageSpec& spec)
     session.packages.push_back(package);
     writeSession(options.buildDirectory, session);
 
+    auto record = std::string {};
+
+    if (options.isLockstepDependency)
+        record = createDependencyPackageRecord(options, package);
+
     return createPropagatingBlock(spec.name,
-                                  createPackageVariables(package, true)
+                                  createPackageVariables(package, true) + record
                                       + createAddSubdirectory(spec, package)
                                       + createFindPackageRedirect(spec));
 }
@@ -591,11 +669,17 @@ void checkLoadedDuringProject(const CommandOptions& options)
     throw std::runtime_error(
         options.bootstrap.str()
         + " was include()d, which is too late to route FetchContent_MakeAvailable "
-          "through lockstep. Load it during the top-level project() instead: put\n"
-          "  set(CMAKE_PROJECT_TOP_LEVEL_INCLUDES ${CMAKE_CURRENT_LIST_DIR}/<path>/"
-          "lockstep.cmake)\nbefore project() in "
+          "through lockstep. Move it before project() in "
         + options.sourceDirectory.str()
-        + "/CMakeLists.txt and remove the include().");
+        + "/CMakeLists.txt:\n"
+          "  include(${CMAKE_CURRENT_LIST_DIR}/<path>/lockstep.cmake)");
+}
+
+bool isOverrideVariableWithPrefix(const std::string& variable,
+                                  std::string_view prefix)
+{
+    return variable.size() > prefix.size() + overrideSuffix.size()
+           && variable.starts_with(prefix) && variable.ends_with(overrideSuffix);
 }
 
 SessionOverride parseOverride(const std::string& definition)
@@ -606,9 +690,10 @@ SessionOverride parseOverride(const std::string& definition)
     for (auto prefix: overridePrefixes)
     {
         if (equals == std::string::npos
-            || variable.size() <= prefix.size() + overrideSuffix.size()
-            || !variable.starts_with(prefix) || !variable.ends_with(overrideSuffix))
+            || !isOverrideVariableWithPrefix(variable, prefix))
+        {
             continue;
+        }
 
         auto nameLength = variable.size() - prefix.size() - overrideSuffix.size();
         return SessionOverride {variable.substr(prefix.size(), nameLength),
@@ -664,10 +749,60 @@ PackageSpec parseArgumentsFrom(const CommandOptions& options)
         throw std::runtime_error(options.requestedBy.str() + ": " + error.what());
     }
 }
+
+eacp::Vector<std::string> listLockedPackageNames(const LockFile& lock)
+{
+    auto lockedNames = eacp::Vector<std::string> {};
+
+    for (const auto& package: lock.packages)
+        lockedNames.add(package.name);
+
+    return lockedNames;
+}
+
+void checkUpdateNamesAreLocked(const CommandOptions& options, const LockFile& lock)
+{
+    for (const auto& name: options.names)
+    {
+        if (!lock.findPackage(name))
+        {
+            throw std::runtime_error(
+                describeUnknownUpdateName({name,
+                                           getPathForUser(options, options.lock),
+                                           listLockedPackageNames(lock)}));
+        }
+    }
+}
+
+bool isPackageChosenForUpdate(const CommandOptions& options,
+                              const LockedPackage& package)
+{
+    return options.names.empty() || options.names.contains(package.name);
+}
 } // namespace
+
+// A lockstep dependency is loaded by include() in its own directory, has no
+// library cache, and never writes its lock.
+int runDependencyBeginCommand(const CommandOptions& options)
+{
+    if (options.mode == Mode::update)
+    {
+        throw std::runtime_error(formatUserError(
+            options.sourceDirectory.str()
+                + " is a lockstep project added as a dependency, which "
+                  "LOCKSTEP_MODE=update cannot rewrite.",
+            "Configure it on its own with -DLOCKSTEP_MODE=update instead."));
+    }
+
+    writeSession(options.buildDirectory, Session {});
+    return 0;
+}
 
 int runBeginCommand(const CommandOptions& options)
 {
+    if (options.isLockstepDependency)
+        return runDependencyBeginCommand(options);
+
     checkLoadedDuringProject(options);
     writeLibraryCacheSwitch(options);
 
@@ -733,23 +868,11 @@ int runUpdateCommand(const CommandOptions& options)
     auto lock = readLockFile(options.lock);
     auto updatedCount = 0;
 
-    for (const auto& name: options.names)
-    {
-        if (!lock.findPackage(name))
-        {
-            auto lockedNames = eacp::Vector<std::string> {};
-
-            for (const auto& package: lock.packages)
-                lockedNames.add(package.name);
-
-            throw std::runtime_error(describeUnknownUpdateName(
-                {name, getPathForUser(options, options.lock), lockedNames}));
-        }
-    }
+    checkUpdateNamesAreLocked(options, lock);
 
     for (const auto& package: lock.packages)
     {
-        if (!options.names.empty() && !options.names.contains(package.name))
+        if (!isPackageChosenForUpdate(options, package))
             continue;
 
         auto request = createRequestFromLock(options.lock, package);
@@ -831,24 +954,43 @@ int runRootCommand(const CommandOptions& options)
                              + " packages; commit it.");
     }
 
+    if (options.isLockstepDependency)
+    {
+        eacp::Console::print("-- lockstep: root " + lock.computeRootHash() + " of "
+                             + options.lock.str());
+        return 0;
+    }
+
     eacp::Console::print("-- lockstep: root " + lock.computeRootHash());
 
     return 0;
 }
 
-int runCMakeModuleCommand(const CommandOptions& options)
+namespace
 {
-    auto module = ResEmbed::get("lockstep-module.cmake", "LockstepModule");
-    auto libraryCache =
-        ResEmbed::get("lockstep-library-cache.cmake", "LockstepModule");
+// Written beside the module, which includes them.
+constexpr auto moduleCompanionFiles = std::array<std::string_view, 2> {
+    "lockstep-library-cache.cmake", "lockstep-dependency.cmake"};
 
-    if (!module || !libraryCache)
+void writeEmbeddedFile(const std::string& name, const eacp::FilePath& output)
+{
+    auto file = ResEmbed::get(name, "LockstepModule");
+
+    if (!file)
         throw std::runtime_error("this lockstep was built without its CMake module");
 
+    eacp::Files::writeFile(output, file.toStringView());
+}
+} // namespace
+
+int runCMakeModuleCommand(const CommandOptions& options)
+{
     eacp::Files::createDirectories(options.output.parentDirectory());
-    eacp::Files::writeFile(options.output, module.toStringView());
-    eacp::Files::writeFile(options.output.sibling("lockstep-library-cache.cmake"),
-                           libraryCache.toStringView());
+    writeEmbeddedFile("lockstep-module.cmake", options.output);
+
+    for (auto name: moduleCompanionFiles)
+        writeEmbeddedFile(std::string {name}, options.output.sibling(std::string {name}));
+
     return 0;
 }
 

@@ -35,3 +35,7 @@ install prefix=prefix: build
 [doc('Delete the build directories')]
 clean:
     cmake -E rm -rf {{build_dir}} build-static
+
+[doc('Build, then prove lockstep projects in a CPM build are locked by lockstep and every other call stays with the real CPM')]
+prove-cpm-parent: build
+    ctest --test-dir {{build_dir}} --output-on-failure -R "Consumer/cpm-parent"
